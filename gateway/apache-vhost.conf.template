@@ -1,0 +1,10 @@
+# Place this inside your existing TLS-managed Apache VirtualHost.
+# Enable mod_proxy, mod_proxy_http, mod_proxy_wstunnel (if needed), mod_headers.
+ServerName __DOMAIN__
+ProxyRequests Off
+ProxyPreserveHost On
+RequestHeader set X-Forwarded-Proto "https"
+# All requests, including WebSocket upgrades, go through the auth gateway.
+# Apache 2.4.47+ supports upgrade=websocket for mod_proxy_http.
+ProxyPass / http://127.0.0.1:8765/ upgrade=websocket retry=0 timeout=3600
+ProxyPassReverse / http://127.0.0.1:8765/

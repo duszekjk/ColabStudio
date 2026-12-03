@@ -1,0 +1,21 @@
+[Unit]
+Description=ColabStudio authenticated ASGI gateway
+After=network.target
+
+[Service]
+Type=simple
+User=colabstudio
+Group=colabstudio
+WorkingDirectory=__CHECKOUT__/gateway
+EnvironmentFile=/etc/colabstudio-gateway/gateway.env
+ExecStart=/opt/colabstudio-gateway/venv/bin/uvicorn authsite.asgi:application --host 127.0.0.1 --port 8765 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/colabstudio-gateway
+
+[Install]
+WantedBy=multi-user.target

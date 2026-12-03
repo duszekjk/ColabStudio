@@ -1,0 +1,14 @@
+.env
+*.env
+*.sqlite3
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.log
+.DS_Store
+*.token
+*.key
+*.pem
+config.local.*
+.ipynb_checkpoints/
