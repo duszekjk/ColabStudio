@@ -1,20 +1,67 @@
-# Default Apple Silicon environment; pip-installed versions must be compared to
-# a dated Colab inventory before claiming exact Colab compatibility.
+# Apple Silicon (macOS arm64) Jupyter / Colab-style environment.
+# Broad version ranges allow compatible wheels for the installed Python version.
+# This is not an exact reproduction of Google-hosted Colab (Linux/CUDA).
+#
+# Notebooks and interactive computing
 jupyterlab>=4.4,<5
 notebook>=7.4,<8
 ipykernel>=6.29,<8
+ipywidgets
+ipython
+nbformat
+nbconvert
+
+# Numerical computing, data frames, plotting
 numpy
 scipy
 pandas
+polars
+pyarrow
 matplotlib
 seaborn
+plotly
+bokeh
+sympy
+statsmodels
+
+# Machine learning and deep learning (PyTorch uses MPS on supported Apple Silicon)
 scikit-learn
+xgboost
+lightgbm
+torch
+torchvision
+torchaudio
+transformers
+datasets
+accelerate
+safetensors
+huggingface-hub
+
+# Images and computer vision
 pillow
 opencv-python
-sympy
+scikit-image
+imageio
+
+# Data formats, web requests, scraping, utilities
 requests
 httpx
-ipywidgets
-plotly
+beautifulsoup4
+lxml
+openpyxl
+xlsxwriter
+h5py
+tables
+pyyaml
+tqdm
+rich
+joblib
+networkx
+
+# Testing
 pytest
-# PyTorch platform-specific MPS support can be installed after local validation.
+
+# TensorFlow and CUDA-specific packages are intentionally not installed by
+# default: availability and acceleration differ from Google Colab on Linux.
+# Install optional frameworks in a separate environment after validating
+# macOS arm64 and Python compatibility.
