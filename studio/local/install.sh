@@ -26,7 +26,7 @@ if [[ ! -e /content && ! -L /content ]]; then
   fi
   # synthetic.conf expects a target without a leading slash.
   SYNTH_TARGET="${COLAB_CONTENT#/}"
-  /usr/bin/printf 'content\\t%s\\n' "$SYNTH_TARGET" | sudo /usr/bin/tee -a /etc/synthetic.conf >/dev/null
+  /usr/bin/printf 'content\t%s\n' "$SYNTH_TARGET" | sudo /usr/bin/tee -a /etc/synthetic.conf >/dev/null
   echo "Configured /content -> $COLAB_CONTENT. Reboot macOS, then rerun this installer."
   exit 0
 fi
