@@ -86,7 +86,7 @@ private func menuBarIcon() -> NSImage? {
             Button("Quit Menu Bar App") { NSApplication.shared.terminate(nil) }
         } label: {
             if let icon = menuBarIcon() {
-                Image(nsImage: icon).resizable().scaledToFit().frame(width: 22, height: 22)
+                Image(nsImage: icon).resizable().scaledToFit().frame(width: 16, height: 16)
             } else {
                 Image(systemName: "desktopcomputer")
             }
