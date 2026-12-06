@@ -105,13 +105,30 @@ private struct DriveMapping: Codable, Identifiable {
     private var discovered: String { NSHomeDirectory() + "/.config/colabstudio/unmapped-paths.json" }
 
     func reload() {
-        if let data = FileManager.default.contents(atPath: discovered),
-           let paths = try? JSONDecoder().decode([String].self, from: data) {
-            unmatched = paths.filter { path in !entries.contains { path == $0.googlePath || path.hasPrefix($0.googlePath + "/") } }
+        if let data = FileManager.default.contents(atPath: config) {
+            do {
+                entries = try JSONDecoder().decode([DriveMapping].self, from: data)
+            } catch {
+                message = "Cannot read mappings: \(error.localizedDescription)"
+                return
+            }
+        } else {
+            entries = []
         }
-        guard let data = FileManager.default.contents(atPath: config) else { entries = []; return }
-        do { entries = try JSONDecoder().decode([DriveMapping].self, from: data) }
-        catch { message = "Cannot read mappings: \(error.localizedDescription)" }
+
+        if let data = FileManager.default.contents(atPath: discovered) {
+            do {
+                let paths = try JSONDecoder().decode([String].self, from: data)
+                unmatched = paths.filter { path in
+                    !entries.contains { path == $0.googlePath || path.hasPrefix($0.googlePath + "/") }
+                }
+            } catch {
+                message = "Cannot read discovered paths: \(error.localizedDescription)"
+                unmatched = []
+            }
+        } else {
+            unmatched = []
+        }
     }
 
     func add() { add(path: "") }
