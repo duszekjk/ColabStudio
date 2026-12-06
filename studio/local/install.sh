@@ -12,6 +12,30 @@ if /usr/sbin/lsof -nP -iTCP:8888 -sTCP:LISTEN | grep -q LISTEN; then
   /usr/sbin/lsof -nP -iTCP:8888 -sTCP:LISTEN >&2
   exit 1
 fi
+# Provision the absolute path expected by unchanged Colab notebooks.
+# Elevate only to create the /content entry point, never to run Jupyter.
+if [[ -L /content ]]; then
+  echo "Refusing to modify /content: it is a symbolic link." >&2
+  exit 1
+fi
+if [[ ! -e /content ]]; then
+  echo "Creating the Colab compatibility directory /content (one-time administrator authorization)."
+  sudo /bin/mkdir -m 755 /content
+  sudo /usr/sbin/chown "$(id -un)" /content
+fi
+if [[ ! -d /content || ! -w /content ]]; then
+  echo "/content exists but is not writable. Refusing to change ownership of an existing directory." >&2
+  exit 1
+fi
+if [[ -L /content/gdrive || -L /content/gdrive/MyDrive ]]; then
+  echo "Existing Colab compatibility path contains a symlink; refusing to replace it." >&2
+  exit 1
+fi
+mkdir -p /content/gdrive/MyDrive
+if [[ ! -w /content/gdrive/MyDrive ]]; then
+  echo "/content/gdrive/MyDrive is not writable. Check its ownership before continuing." >&2
+  exit 1
+fi
 mkdir -p "$HOME/.config/colabstudio" "$HOME/Notebooks" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/ColabStudio" "$HOME/Applications"
 if [[ ! -s "$HOME/.config/colabstudio/jupyter-token" ]]; then
   /usr/bin/openssl rand -hex 32 > "$HOME/.config/colabstudio/jupyter-token"
