@@ -75,22 +75,119 @@ private func menuBarIcon() -> NSImage? {
     return icon
 }
 
+private struct RuntimeControls: View {
+    @ObservedObject var runtime: Runtime
+
+    var body: some View {
+        HStack {
+            Button("Start") { runtime.start() }.disabled(runtime.running)
+            Button("Stop") { runtime.stop() }.disabled(!runtime.running)
+            Button("Restart") { runtime.restart() }.disabled(!runtime.running)
+            Button("Copy Colab URL") { runtime.copy() }
+            Button("Open JupyterLab") { runtime.open() }
+        }
+    }
+}
+
+private struct LogsWindow: View {
+    @ObservedObject var runtime: Runtime
+    @State private var selectedLog = "Jupyter errors"
+    @State private var logText = ""
+    @State private var autoRefresh = true
+
+    private let files = [
+        "Jupyter errors": "jupyter-error.log",
+        "Jupyter output": "jupyter.log",
+        "Menu bar errors": "menubar-error.log"
+    ]
+
+    private func loadLogs() {
+        let name = files[selectedLog] ?? "jupyter-error.log"
+        let path = NSHomeDirectory() + "/Library/Logs/ColabStudio/" + name
+        guard let data = FileManager.default.contents(atPath: path) else {
+            logText = "No log file yet: " + path
+            return
+        }
+        // Keep only the most recent 256 KiB so large logs do not freeze the UI.
+        logText = String(decoding: data.suffix(262144), as: UTF8.self)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("ColabStudio", systemImage: "terminal")
+                    .font(.title2.bold())
+                Spacer()
+                Text(runtime.running ? "Running" : "Stopped")
+                    .foregroundStyle(runtime.running ? .green : .secondary)
+            }
+            RuntimeControls(runtime: runtime)
+            Divider()
+            HStack {
+                Picker("Log", selection: $selectedLog) {
+                    Text("Jupyter errors").tag("Jupyter errors")
+                    Text("Jupyter output").tag("Jupyter output")
+                    Text("Menu bar errors").tag("Menu bar errors")
+                }
+                .frame(maxWidth: 270)
+                Toggle("Auto-refresh", isOn: $autoRefresh)
+                Button("Refresh") { loadLogs() }
+                Button("Copy logs") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(logText, forType: .string)
+                }
+            }
+            ScrollView {
+                Text(logText.isEmpty ? "No output yet." : logText)
+                    .font(.system(size: 12, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            }
+            .background(Color(nsColor: .textBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            if !runtime.info.isEmpty {
+                Text(runtime.info).font(.caption).textSelection(.enabled)
+            }
+        }
+        .padding(16)
+        .frame(minWidth: 720, minHeight: 440)
+        .onAppear { loadLogs() }
+        .onChange(of: selectedLog) { _ in loadLogs() }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+            if autoRefresh { loadLogs() }
+        }
+    }
+}
+
+private struct MenuContents: View {
+    @ObservedObject var runtime: Runtime
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Text(runtime.running ? "Jupyter running" : "Jupyter stopped")
+        Divider()
+        Button("Start") { runtime.start() }.disabled(runtime.running)
+        Button("Stop") { runtime.stop() }.disabled(!runtime.running)
+        Button("Restart") { runtime.restart() }.disabled(!runtime.running)
+        Divider()
+        Button("Show Logs & Controls…") {
+            NSApp.activate(ignoringOtherApps: true)
+            openWindow(id: "logs")
+        }
+        Button("Copy local Colab URL") { runtime.copy() }
+        Button("Open JupyterLab") { runtime.open() }
+        if !runtime.info.isEmpty { Divider(); Text(runtime.info) }
+        Divider()
+        Button("Quit Menu Bar App") { NSApplication.shared.terminate(nil) }
+    }
+}
+
 @main struct ColabStudioApp: App {
     @StateObject private var runtime = Runtime()
     var body: some Scene {
         MenuBarExtra {
-
-            Text(runtime.running ? "Jupyter running" : "Jupyter stopped")
-            Divider()
-            Button("Start") { runtime.start() }.disabled(runtime.running)
-            Button("Stop") { runtime.stop() }.disabled(!runtime.running)
-            Button("Restart") { runtime.restart() }.disabled(!runtime.running)
-            Divider()
-            Button("Copy local Colab URL") { runtime.copy() }
-            Button("Open JupyterLab") { runtime.open() }
-            if !runtime.info.isEmpty { Divider(); Text(runtime.info) }
-            Divider()
-            Button("Quit Menu Bar App") { NSApplication.shared.terminate(nil) }
+            MenuContents(runtime: runtime)
         } label: {
             if let icon = menuBarIcon() {
                 Image(nsImage: icon)
@@ -98,5 +195,9 @@ private func menuBarIcon() -> NSImage? {
                 Image(systemName: "desktopcomputer")
             }
         }
+        Window("ColabStudio — Logs & Controls", id: "logs") {
+            LogsWindow(runtime: runtime)
+        }
+        .defaultSize(width: 900, height: 600)
     }
 }

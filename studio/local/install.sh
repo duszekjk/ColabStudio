@@ -5,8 +5,12 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 VENV="$ROOT/.venv"
 [[ -x "$VENV/bin/jupyter" ]] || { echo "First install Jupyter in $VENV" >&2; exit 1; }
 command -v swiftc >/dev/null || { echo "Install Xcode Command Line Tools" >&2; exit 1; }
+# Stop only our managed runtime before checking the port; never kill unrelated processes.
+launchctl bootout "gui/$(id -u)/com.colabstudio.local" 2>/dev/null || true
 if /usr/sbin/lsof -nP -iTCP:8888 -sTCP:LISTEN | grep -q LISTEN; then
-  echo "Stop the existing manually launched Jupyter (Ctrl-C), then retry." >&2; exit 1
+  echo "Port 8888 is in use by another process. Stop it before installing." >&2
+  /usr/sbin/lsof -nP -iTCP:8888 -sTCP:LISTEN >&2
+  exit 1
 fi
 mkdir -p "$HOME/.config/colabstudio" "$HOME/Notebooks" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/ColabStudio" "$HOME/Applications"
 if [[ ! -s "$HOME/.config/colabstudio/jupyter-token" ]]; then

@@ -22,3 +22,14 @@ Diagnostics:
 launchctl print "gui/$(id -u)/com.colabstudio.local"
 tail -50 ~/Library/Logs/ColabStudio/jupyter-error.log
 ```
+
+The **Show Logs & Controls…** menu item opens a native window, hidden by default,
+with Start/Stop/Restart, local connection controls, and selectable Jupyter stdout,
+Jupyter stderr and menu bar error logs. Logs refresh every two seconds while the
+window is open; they can be copied for troubleshooting. The installer can now
+stop and replace its own managed Jupyter service without requiring manual bootout.
+
+**Local Colab compatibility:** Google Colab's hosted-only `google.colab.drive.mount`
+is not provided by a standard local Jupyter kernel. Use a local Google Drive
+for desktop folder, or an authenticated Drive API client, and keep paths
+configurable between local and hosted execution.
