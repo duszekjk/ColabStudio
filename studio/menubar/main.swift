@@ -295,6 +295,10 @@ private struct MenuContents: View {
         }
         Button("Copy local Colab URL") { runtime.copy() }
         Button("Open JupyterLab") { runtime.open() }
+        Button("Configure Drive Mappings…") {
+            NSApp.activate(ignoringOtherApps: true)
+            openWindow(id: "drive-mappings")
+        }
         if !runtime.info.isEmpty { Divider(); Text(runtime.info) }
         Divider()
         Button("Quit Menu Bar App") { NSApplication.shared.terminate(nil) }
@@ -317,5 +321,9 @@ private struct MenuContents: View {
             LogsWindow(runtime: runtime)
         }
         .defaultSize(width: 900, height: 600)
+        Window("ColabStudio — Drive Mappings", id: "drive-mappings") {
+            DriveMappingsView()
+        }
+        .defaultSize(width: 760, height: 520)
     }
 }
