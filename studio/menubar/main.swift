@@ -89,6 +89,98 @@ private struct RuntimeControls: View {
     }
 }
 
+private struct DriveMapping: Codable, Identifiable {
+    var googlePath: String
+    var localPath: String
+    var id: String { googlePath }
+}
+
+@MainActor private final class DriveMappings: ObservableObject {
+    @Published var entries: [DriveMapping] = []
+    @Published var message = ""
+    private let config = NSHomeDirectory() + "/.config/colabstudio/drive-mappings.json"
+
+    init() { reload() }
+
+    func reload() {
+        guard let data = FileManager.default.contents(atPath: config) else { entries = []; return }
+        do { entries = try JSONDecoder().decode([DriveMapping].self, from: data) }
+        catch { message = "Cannot read mappings: \(error.localizedDescription)" }
+    }
+
+    func add() {
+        let picker = NSOpenPanel()
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        picker.canCreateDirectories = true
+        picker.prompt = "Select local folder"
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        let alert = NSAlert()
+        alert.messageText = "Google Drive path"
+        alert.informativeText = "Enter the path used by the notebook, relative to MyDrive (for example: Projects/Photos)."
+        let field = NSTextField(string: "")
+        field.frame = NSRect(x: 0, y: 0, width: 360, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Add")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let path = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let components = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard !components.isEmpty,
+              !path.hasPrefix("/"),
+              !components.contains(where: { $0 == "." || $0 == ".." }),
+              !entries.contains(where: { $0.googlePath == path }) else {
+            message = "Use a unique relative path without . or .. components."
+            return
+        }
+        entries.append(DriveMapping(googlePath: path, localPath: url.path))
+        save()
+    }
+
+    func remove(_ entry: DriveMapping) {
+        entries.removeAll { $0.id == entry.id }
+        save()
+    }
+
+    private func save() {
+        do {
+            let data = try JSONEncoder().encode(entries)
+            try data.write(to: URL(fileURLWithPath: config), options: .atomic)
+            message = "Mappings saved. Restart the notebook kernel and call drive.mount() again."
+        } catch { message = "Cannot save mappings: \(error.localizedDescription)" }
+    }
+}
+
+private struct DriveMappingsView: View {
+    @StateObject private var mappings = DriveMappings()
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Google Drive path mappings").font(.headline)
+                Spacer()
+                Button("Add Folder…") { mappings.add() }
+            }
+            Text("Notebook paths are relative to /content/gdrive/MyDrive. Local folders are never moved or copied.")
+                .font(.caption).foregroundStyle(.secondary)
+            List {
+                ForEach(mappings.entries) { entry in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(entry.googlePath).font(.system(.body, design: .monospaced))
+                            Text(entry.localPath).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Remove") { mappings.remove(entry) }
+                    }
+                }
+            }
+            if !mappings.message.isEmpty { Text(mappings.message).font(.caption).textSelection(.enabled) }
+        }
+        .padding(16)
+        .frame(minWidth: 650, minHeight: 360)
+    }
+}
+
 private struct LogsWindow: View {
     @ObservedObject var runtime: Runtime
     @State private var selectedLog = "Jupyter errors"

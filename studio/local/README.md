@@ -33,3 +33,27 @@ stop and replace its own managed Jupyter service without requiring manual bootou
 is not provided by a standard local Jupyter kernel. Use a local Google Drive
 for desktop folder, or an authenticated Drive API client, and keep paths
 configurable between local and hosted execution.
+
+## Unchanged notebooks and local Drive mappings
+
+The local virtual environment provides `from google.colab import drive`.
+In the menu bar, open **Configure Drive Mappings…**, select a local directory,
+and enter its notebook-visible path relative to `MyDrive` (e.g. `Projects/Photos`).
+Mappings are saved at `~/.config/colabstudio/drive-mappings.json`. Restart the
+notebook kernel after installing this shim. Then existing `drive.mount('/content/gdrive')`
+calls expose those directories as symlinks. Reads and writes go directly to the
+mapped local folder, including checkpoints; no files are copied.
+
+The first time, macOS may require creating the notebook's conventional mount
+directory. Run the following in Terminal **once**, then rerun the notebook:
+```bash
+sudo mkdir -p /content/gdrive/MyDrive
+sudo chown -R "$(id -un)" /content/gdrive
+```
+Only do this if `/content/gdrive` is not used by another application.
+The picker selects directories but cannot bypass macOS privacy permissions for
+the separately launched Python process. Grant filesystem access to that process
+if macOS requires it. This shim implements `drive.mount` and
+`drive.flush_and_unmount`, not the complete hosted Colab API.
+Unmapped paths remain ordinary missing paths. Mapping updates never replace
+existing files or directories; remove old symlinks before remapping a path.

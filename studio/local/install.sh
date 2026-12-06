@@ -18,6 +18,9 @@ if [[ ! -s "$HOME/.config/colabstudio/jupyter-token" ]]; then
 fi
 chmod 700 "$HOME/.config/colabstudio"
 chmod 600 "$HOME/.config/colabstudio/jupyter-token"
+# Expose the local google.colab shim to this virtual environment only.
+SITE_PACKAGES="$("$VENV/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+printf '%s\\n' "$ROOT/studio/local/compat" > "$SITE_PACKAGES/colabstudio-compat.pth"
 install -m 600 "$ROOT/studio/local/jupyter_server_config.py" "$HOME/.config/colabstudio/jupyter_server_config.py"
 APP="$HOME/Applications/ColabStudio.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
