@@ -78,6 +78,16 @@ def mount(mountpoint="/content/gdrive", force_remount=False, timeout_ms=120000, 
     mappings = json.loads(CONFIG.read_text(encoding="utf-8"))
     if not isinstance(mappings, list) or not mappings:
         raise RuntimeError("No Drive mappings configured. Add folders in ColabStudio → Configure Drive Mappings…")
+    # A parent symlink followed by a child mapping would write into the
+    # original source directory. Refuse overlaps until a safe overlay exists.
+    paths = [item["googlePath"].strip("/") for item in mappings]
+    for i, first in enumerate(paths):
+        for second in paths[i + 1:]:
+            if first == second or first.startswith(second + "/") or second.startswith(first + "/"):
+                raise RuntimeError(
+                    f"Overlapping Drive mappings are unsafe: {first!r} and {second!r}. "
+                    "Configure non-overlapping folders."
+                )
     base = ROOT / "MyDrive"
     try:
         base.mkdir(parents=True, exist_ok=True)
