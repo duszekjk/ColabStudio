@@ -4,10 +4,63 @@ Never use this package on hosted Google Colab. No Google API authentication occu
 """
 import json
 import os
+import re
 from pathlib import Path
 
 CONFIG = Path.home() / ".config/colabstudio/drive-mappings.json"
 ROOT = Path("/content/gdrive")
+DISCOVERED = CONFIG.with_name("unmapped-paths.json")
+
+
+def _record_unmapped(path):
+    """Record failed notebook accesses without changing their exceptions."""
+    if not path:
+        return
+    path = str(path)
+    prefix = str(ROOT / "MyDrive") + "/"
+    if not path.startswith(prefix):
+        return
+    relative = path[len(prefix):].strip("/")
+    if not relative or ".." in Path(relative).parts:
+        return
+    try:
+        mappings = json.loads(CONFIG.read_text()) if CONFIG.exists() else []
+        if any(relative == m["googlePath"] or relative.startswith(m["googlePath"].rstrip("/") + "/") for m in mappings):
+            return
+        previous = json.loads(DISCOVERED.read_text()) if DISCOVERED.exists() else []
+        if relative not in previous:
+            previous.append(relative)
+            temp = DISCOVERED.with_suffix(".tmp")
+            temp.write_text(json.dumps(sorted(previous), indent=2))
+            temp.replace(DISCOVERED)
+        print(f"ColabStudio: Unmapped Google Drive path: {relative}. Open Configure Drive Mappings…")
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+
+
+def _watch_notebook_errors():
+    """Observe missing files reported by IPython after a cell fails."""
+    try:
+        from IPython import get_ipython
+        shell = get_ipython()
+        if shell is None or getattr(shell, "_colabstudio_drive_watcher", False):
+            return
+        def after_cell(result):
+            error = result.error_in_exec or result.error_before_exec
+            if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                return
+            filename = getattr(error, "filename", None)
+            if filename:
+                _record_unmapped(filename)
+            else:
+                # Some libraries omit filename and put the path in the message.
+                match = re.search(r"/content/gdrive/MyDrive/[^\\s'\\\"]+", str(error))
+                if match:
+                    _record_unmapped(match.group(0))
+        shell.events.register("post_run_cell", after_cell)
+        shell._colabstudio_drive_watcher = True
+    except ImportError:
+        pass
 
 
 def mount(mountpoint="/content/gdrive", force_remount=False, timeout_ms=120000, readonly=False):
@@ -16,10 +69,12 @@ def mount(mountpoint="/content/gdrive", force_remount=False, timeout_ms=120000, 
     if target != ROOT:
         raise ValueError(f"ColabStudio supports only {ROOT}; got {target}")
     if not CONFIG.is_file():
+        _watch_notebook_errors()
         raise RuntimeError(
             f"ColabStudio Drive is not configured. Open the menu bar app → "
             f"Configure Drive Mappings… and add local folders. Configuration: {CONFIG}"
         )
+    _watch_notebook_errors()
     mappings = json.loads(CONFIG.read_text(encoding="utf-8"))
     if not isinstance(mappings, list) or not mappings:
         raise RuntimeError("No Drive mappings configured. Add folders in ColabStudio → Configure Drive Mappings…")

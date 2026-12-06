@@ -97,18 +97,26 @@ private struct DriveMapping: Codable, Identifiable {
 
 @MainActor private final class DriveMappings: ObservableObject {
     @Published var entries: [DriveMapping] = []
+    @Published var unmatched: [String] = []
     @Published var message = ""
     private let config = NSHomeDirectory() + "/.config/colabstudio/drive-mappings.json"
 
     init() { reload() }
+    private var discovered: String { NSHomeDirectory() + "/.config/colabstudio/unmapped-paths.json" }
 
     func reload() {
+        if let data = FileManager.default.contents(atPath: discovered),
+           let paths = try? JSONDecoder().decode([String].self, from: data) {
+            unmatched = paths.filter { path in !entries.contains { path == $0.googlePath || path.hasPrefix($0.googlePath + "/") } }
+        }
         guard let data = FileManager.default.contents(atPath: config) else { entries = []; return }
         do { entries = try JSONDecoder().decode([DriveMapping].self, from: data) }
         catch { message = "Cannot read mappings: \(error.localizedDescription)" }
     }
 
-    func add() {
+    func add() { add(path: "") }
+
+    func add(path suggestedPath: String) {
         let picker = NSOpenPanel()
         picker.canChooseDirectories = true
         picker.canChooseFiles = false
@@ -118,7 +126,7 @@ private struct DriveMapping: Codable, Identifiable {
         let alert = NSAlert()
         alert.messageText = "Google Drive path"
         alert.informativeText = "Enter the path used by the notebook, relative to MyDrive (for example: Projects/Photos)."
-        let field = NSTextField(string: "")
+        let field = NSTextField(string: suggestedPath)
         field.frame = NSRect(x: 0, y: 0, width: 360, height: 24)
         alert.accessoryView = field
         alert.addButton(withTitle: "Add")
@@ -135,6 +143,7 @@ private struct DriveMapping: Codable, Identifiable {
         }
         entries.append(DriveMapping(googlePath: path, localPath: url.path))
         save()
+        reload()
     }
 
     func remove(_ entry: DriveMapping) {
@@ -162,6 +171,23 @@ private struct DriveMappingsView: View {
             }
             Text("Notebook paths are relative to /content/gdrive/MyDrive. Local folders are never moved or copied.")
                 .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text("Discovered unmapped paths").font(.subheadline.bold())
+                Spacer()
+                Button("Refresh") { mappings.reload() }
+            }
+            List {
+                ForEach(mappings.unmatched, id: \.self) { path in
+                    HStack {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Text(path).font(.system(.body, design: .monospaced))
+                        Spacer()
+                        Button("Match Folder…") { mappings.add(path: path) }
+                    }
+                }
+            }
+            .frame(minHeight: 100)
+            Text("Configured mappings").font(.subheadline.bold())
             List {
                 ForEach(mappings.entries) { entry in
                     HStack {
