@@ -142,20 +142,33 @@ private struct DriveMapping: Codable, Identifiable {
         guard picker.runModal() == .OK, let url = picker.url else { return }
         let alert = NSAlert()
         alert.messageText = "Google Drive path"
-        alert.informativeText = "Enter the path used by the notebook, relative to MyDrive (for example: Projects/Photos)."
+        alert.informativeText = "Enter a Google Drive folder path, such as Projects/Photos or /content/gdrive/MyDrive/Projects/Photos."
         let field = NSTextField(string: suggestedPath)
         field.frame = NSRect(x: 0, y: 0, width: 360, height: 24)
         alert.accessoryView = field
         alert.addButton(withTitle: "Add")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let path = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let components = path.split(separator: "/", omittingEmptySubsequences: true)
-        guard !components.isEmpty,
-              !path.hasPrefix("/"),
-              !components.contains(where: { $0 == "." || $0 == ".." }),
-              !entries.contains(where: { $0.googlePath == path }) else {
-            message = "Use a unique relative path without . or .. components."
+        let entered = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        var path = entered.replacingOccurrences(of: "\\", with: "/")
+        if path == "/content/gdrive/MyDrive" || path == "MyDrive" {
+            message = "Select a folder inside MyDrive, not the MyDrive root."
+            return
+        }
+        for prefix in ["/content/gdrive/MyDrive/", "content/gdrive/MyDrive/", "MyDrive/"] {
+            if path.hasPrefix(prefix) {
+                path = String(path.dropFirst(prefix.count))
+                break
+            }
+        }
+        path = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let components = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard !path.isEmpty, !components.contains(where: { $0 == "." || $0 == ".." || $0.isEmpty }) else {
+            message = "Invalid Google Drive path: enter a folder under MyDrive, without . or .. components."
+            return
+        }
+        guard !entries.contains(where: { $0.googlePath == path }) else {
+            message = "This Google Drive path is already mapped: " + path
             return
         }
         entries.append(DriveMapping(googlePath: path, localPath: url.path))
