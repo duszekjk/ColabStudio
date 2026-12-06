@@ -62,10 +62,17 @@ import SwiftUI
 }
 private func menuBarIcon() -> NSImage? {
     guard let path = Bundle.main.path(forResource: "Colab", ofType: "png"),
-          let icon = NSImage(contentsOfFile: path),
-          let template = icon.copy() as? NSImage else { return nil }
-    template.isTemplate = true
-    return template
+          let source = NSImage(contentsOfFile: path) else { return nil }
+
+    // MenuBarExtra uses the NSImage's intrinsic size. Render a real 18pt
+    // image instead of passing the original (potentially 1024px) asset.
+    let size = NSSize(width: 18, height: 18)
+    let icon = NSImage(size: size, flipped: false) { rect in
+        source.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+        return true
+    }
+    icon.isTemplate = true
+    return icon
 }
 
 @main struct ColabStudioApp: App {
@@ -86,7 +93,7 @@ private func menuBarIcon() -> NSImage? {
             Button("Quit Menu Bar App") { NSApplication.shared.terminate(nil) }
         } label: {
             if let icon = menuBarIcon() {
-                Image(nsImage: icon).resizable().scaledToFit().frame(width: 16, height: 16)
+                Image(nsImage: icon)
             } else {
                 Image(systemName: "desktopcomputer")
             }
