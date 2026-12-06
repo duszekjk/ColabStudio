@@ -12,18 +12,6 @@ if /usr/sbin/lsof -nP -iTCP:8888 -sTCP:LISTEN | grep -q LISTEN; then
   /usr/sbin/lsof -nP -iTCP:8888 -sTCP:LISTEN >&2
   exit 1
 fi
-# Colab notebooks use the absolute /content/gdrive path. Prepare only the
-# compatibility entry point; all mapped data remains at its original location.
-if [[ ! -e /content ]]; then
-  echo "ColabStudio needs one-time permission to create /content for unchanged Colab notebook paths."
-  sudo /bin/mkdir /content
-  sudo /usr/sbin/chown "$(id -un)" /content
-fi
-if [[ ! -d /content || ! -w /content ]]; then
-  echo "/content exists but is not writable by this user. Resolve its ownership manually; installer will not change existing data." >&2
-  exit 1
-fi
-mkdir -p /content/gdrive/MyDrive
 mkdir -p "$HOME/.config/colabstudio" "$HOME/Notebooks" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/ColabStudio" "$HOME/Applications"
 if [[ ! -s "$HOME/.config/colabstudio/jupyter-token" ]]; then
   /usr/bin/openssl rand -hex 32 > "$HOME/.config/colabstudio/jupyter-token"
