@@ -170,11 +170,26 @@ private struct DriveMapping: Codable, Identifiable {
 
     private func save() {
         do {
+            let url = URL(fileURLWithPath: config)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(entries)
-            try data.write(to: URL(fileURLWithPath: config), options: .atomic)
-            message = "Mappings saved. Restart the notebook kernel and call drive.mount() again."
-        } catch { message = "Cannot save mappings: \(error.localizedDescription)" }
+            try data.write(to: url, options: [.atomic])
+            guard let saved = try? JSONDecoder().decode([DriveMapping].self, from: Data(contentsOf: url)),
+                  saved.count == entries.count else {
+                throw NSError(domain: "ColabStudio", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "Saved mappings could not be verified."])
+            }
+            message = "Saved \(saved.count) mapping(s) to \(config)."
+        } catch {
+            message = "Could not save mappings: \(error.localizedDescription)"
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = "Drive mapping was not saved"
+            alert.informativeText = "\(error.localizedDescription)\n\nConfiguration: \(config)"
+            alert.runModal()
+        }
     }
+
 }
 
 private struct DriveMappingsView: View {
