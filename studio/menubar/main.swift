@@ -63,7 +63,8 @@ import SwiftUI
 @main struct ColabStudioApp: App {
     @StateObject private var runtime = Runtime()
     var body: some Scene {
-        MenuBarExtra("ColabStudio", systemImage: "desktopcomputer") {
+        MenuBarExtra {
+
             Text(runtime.running ? "Jupyter running" : "Jupyter stopped")
             Divider()
             Button("Start") { runtime.start() }.disabled(runtime.running)
@@ -75,6 +76,14 @@ import SwiftUI
             if !runtime.info.isEmpty { Divider(); Text(runtime.info) }
             Divider()
             Button("Quit Menu Bar App") { NSApplication.shared.terminate(nil) }
+        } label: {
+            if let icon = NSImage(contentsOfFile: Bundle.main.path(forResource: "Colab", ofType: "png") ?? "") {
+                let template = icon.copy() as! NSImage
+                template.isTemplate = true
+                Image(nsImage: template).resizable().frame(width: 18, height: 18)
+            } else {
+                Image(systemName: "desktopcomputer")
+            }
         }
     }
 }
