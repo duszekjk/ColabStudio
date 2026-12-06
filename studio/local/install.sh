@@ -15,7 +15,7 @@ fi
 # On modern macOS the sealed system volume is read-only. /etc/synthetic.conf
 # declares a root-level symlink, materialized by macOS at the next boot.
 # Keep the real compatibility tree in the user's writable home directory.
-COLAB_CONTENT="$HOME/Library/Application Support/ColabStudio/content"
+COLAB_CONTENT="$HOME/.config/colabstudio/content"
 mkdir -p "$COLAB_CONTENT/gdrive/MyDrive"
 if [[ ! -e /content && ! -L /content ]]; then
   echo "macOS must create /content via /etc/synthetic.conf at boot."
