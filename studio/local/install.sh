@@ -20,25 +20,26 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Use the Google Colab brand icon. Cache it so subsequent installs work offline.
 ICON="$HOME/.config/colabstudio/google-colab.png"
 if [[ ! -s "$ICON" ]]; then
-  /usr/bin/curl --fail --location --silent --show-error --retry 2 \
-    'https://api.iconify.design/logos/google-colab.png?width=1024&height=1024' \
-    --output "$ICON.tmp"
-  /usr/bin/sips -g format "$ICON.tmp" | /usr/bin/grep -q 'format: png' || {
-    echo "Downloaded Colab icon is not a PNG" >&2
+  if /usr/bin/curl --fail --location --silent --show-error --retry 2 \
+    'https://api.iconify.design/simple-icons/googlecolab.png?width=1024&height=1024&color=%23F9AB00' \
+    --output "$ICON.tmp" && /usr/bin/sips -g format "$ICON.tmp" | /usr/bin/grep -q 'format: png'; then
+    mv "$ICON.tmp" "$ICON"
+  else
+    echo "Warning: Colab icon unavailable; installing with the fallback icon." >&2
     rm -f "$ICON.tmp"
-    exit 1
-  }
-  mv "$ICON.tmp" "$ICON"
+  fi
 fi
-cp "$ICON" "$APP/Contents/Resources/Colab.png"
-ICONSET="$(mktemp -d)/Colab.iconset"
-mkdir -p "$ICONSET"
-for size in 16 32 128 256 512; do
-  /usr/bin/sips -s format png -z "$size" "$size" "$ICON" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
-  /usr/bin/sips -s format png -z "$((size * 2))" "$((size * 2))" "$ICON" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
-done
-/usr/bin/iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/Colab.icns"
-rm -rf "${ICONSET%/*}"
+if [[ -s "$ICON" ]]; then
+  cp "$ICON" "$APP/Contents/Resources/Colab.png"
+  ICONSET="$(mktemp -d)/Colab.iconset"
+  mkdir -p "$ICONSET"
+  for size in 16 32 128 256 512; do
+    /usr/bin/sips -s format png -z "$size" "$size" "$ICON" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+    /usr/bin/sips -s format png -z "$((size * 2))" "$((size * 2))" "$ICON" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+  done
+  /usr/bin/iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/Colab.icns"
+  rm -rf "${ICONSET%/*}"
+fi
 swiftc -parse-as-library -O "$ROOT/studio/menubar/main.swift" -o "$APP/Contents/MacOS/ColabStudio"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
