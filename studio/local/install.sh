@@ -17,7 +17,7 @@ chmod 600 "$HOME/.config/colabstudio/jupyter-token"
 install -m 600 "$ROOT/studio/local/jupyter_server_config.py" "$HOME/.config/colabstudio/jupyter_server_config.py"
 APP="$HOME/Applications/ColabStudio.app"
 mkdir -p "$APP/Contents/MacOS"
-swiftc -O "$ROOT/studio/menubar/main.swift" -o "$APP/Contents/MacOS/ColabStudio"
+swiftc -parse-as-library -O "$ROOT/studio/menubar/main.swift" -o "$APP/Contents/MacOS/ColabStudio"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
