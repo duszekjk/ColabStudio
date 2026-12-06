@@ -12,28 +12,30 @@ if /usr/sbin/lsof -nP -iTCP:8888 -sTCP:LISTEN | grep -q LISTEN; then
   /usr/sbin/lsof -nP -iTCP:8888 -sTCP:LISTEN >&2
   exit 1
 fi
-# Provision the absolute path expected by unchanged Colab notebooks.
-# Elevate only to create the /content entry point, never to run Jupyter.
-if [[ -L /content ]]; then
-  echo "Refusing to modify /content: it is a symbolic link." >&2
-  exit 1
-fi
-if [[ ! -e /content ]]; then
-  echo "Creating the Colab compatibility directory /content (one-time administrator authorization)."
-  sudo /bin/mkdir -m 755 /content
-  sudo /usr/sbin/chown "$(id -un)" /content
+# On modern macOS the sealed system volume is read-only. /etc/synthetic.conf
+# declares a root-level symlink, materialized by macOS at the next boot.
+# Keep the real compatibility tree in the user's writable home directory.
+COLAB_CONTENT="$HOME/Library/Application Support/ColabStudio/content"
+mkdir -p "$COLAB_CONTENT/gdrive/MyDrive"
+if [[ ! -e /content && ! -L /content ]]; then
+  echo "macOS must create /content via /etc/synthetic.conf at boot."
+  echo "One-time administrator authorization is required; a reboot follows installation."
+  if /usr/bin/grep -Eq '^[[:space:]]*content([[:space:]]|$)' /etc/synthetic.conf 2>/dev/null; then
+    echo "/etc/synthetic.conf already defines content, but /content is unavailable. Reboot or inspect that entry." >&2
+    exit 1
+  fi
+  # synthetic.conf expects a target without a leading slash.
+  SYNTH_TARGET="${COLAB_CONTENT#/}"
+  /usr/bin/printf 'content\\t%s\\n' "$SYNTH_TARGET" | sudo /usr/bin/tee -a /etc/synthetic.conf >/dev/null
+  echo "Configured /content -> $COLAB_CONTENT. Reboot macOS, then rerun this installer."
+  exit 0
 fi
 if [[ ! -d /content || ! -w /content ]]; then
-  echo "/content exists but is not writable. Refusing to change ownership of an existing directory." >&2
+  echo "/content is not a writable directory for this user; refusing to alter it." >&2
   exit 1
 fi
-if [[ -L /content/gdrive || -L /content/gdrive/MyDrive ]]; then
-  echo "Existing Colab compatibility path contains a symlink; refusing to replace it." >&2
-  exit 1
-fi
-mkdir -p /content/gdrive/MyDrive
-if [[ ! -w /content/gdrive/MyDrive ]]; then
-  echo "/content/gdrive/MyDrive is not writable. Check its ownership before continuing." >&2
+if [[ ! -d /content/gdrive/MyDrive || ! -w /content/gdrive/MyDrive ]]; then
+  echo "/content/gdrive/MyDrive is not writable. Verify /content points to $COLAB_CONTENT." >&2
   exit 1
 fi
 mkdir -p "$HOME/.config/colabstudio" "$HOME/Notebooks" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/ColabStudio" "$HOME/Applications"
