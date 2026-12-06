@@ -44,6 +44,12 @@ if [[ ! -s "$HOME/.config/colabstudio/jupyter-token" ]]; then
 fi
 chmod 700 "$HOME/.config/colabstudio"
 chmod 600 "$HOME/.config/colabstudio/jupyter-token"
+# Provision Colab's essential ML stack on first installation. Existing
+# environments are not silently upgraded on every menu bar reinstall.
+if ! "$VENV/bin/python" -c 'import tensorflow, keras; from tensorflow.keras.optimizers import get' >/dev/null 2>&1; then
+  echo "ColabStudio TensorFlow/Keras baseline is missing; installing scientific packages."
+  bash "$ROOT/studio/local/install-colab-packages.sh"
+fi
 # Install the compatibility module directly into Jupyter's virtual environment.
 SITE_PACKAGES="$("$VENV/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
 mkdir -p "$SITE_PACKAGES/google/colab"
