@@ -60,6 +60,14 @@ import SwiftUI
     }
     func open() { if let u = runtimeURL("/lab") { NSWorkspace.shared.open(u) } }
 }
+private func menuBarIcon() -> NSImage? {
+    guard let path = Bundle.main.path(forResource: "Colab", ofType: "png"),
+          let icon = NSImage(contentsOfFile: path),
+          let template = icon.copy() as? NSImage else { return nil }
+    template.isTemplate = true
+    return template
+}
+
 @main struct ColabStudioApp: App {
     @StateObject private var runtime = Runtime()
     var body: some Scene {
@@ -77,10 +85,8 @@ import SwiftUI
             Divider()
             Button("Quit Menu Bar App") { NSApplication.shared.terminate(nil) }
         } label: {
-            if let icon = NSImage(contentsOfFile: Bundle.main.path(forResource: "Colab", ofType: "png") ?? "") {
-                let template = icon.copy() as! NSImage
-                template.isTemplate = true
-                Image(nsImage: template).resizable().frame(width: 18, height: 18)
+            if let icon = menuBarIcon() {
+                Image(nsImage: icon).resizable().frame(width: 18, height: 18)
             } else {
                 Image(systemName: "desktopcomputer")
             }

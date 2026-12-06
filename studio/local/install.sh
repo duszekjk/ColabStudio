@@ -20,8 +20,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Use the Google Colab brand icon. Cache it so subsequent installs work offline.
 ICON="$HOME/.config/colabstudio/google-colab.png"
 if [[ ! -s "$ICON" ]]; then
-  if /usr/bin/curl --fail --location --silent --show-error --retry 2 \
-    'https://api.iconify.design/simple-icons/googlecolab.png?width=1024&height=1024&color=%23F9AB00' \
+  if /usr/bin/curl --fail --location --silent --retry 2 \
+    'https://colab.research.google.com/img/colab_favicon_256px.png' \
     --output "$ICON.tmp" && /usr/bin/sips -g format "$ICON.tmp" | /usr/bin/grep -q 'format: png'; then
     mv "$ICON.tmp" "$ICON"
   else
