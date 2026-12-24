@@ -6,9 +6,9 @@ subfolder makes an external notebook visible without copying or moving it.
 """
 import pathlib
 import subprocess
-import urllib.error
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
