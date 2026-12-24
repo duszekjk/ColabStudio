@@ -59,6 +59,56 @@ import SwiftUI
         info = "Colab URL copied"
     }
     func open() { if let u = runtimeURL("/lab") { NSWorkspace.shared.open(u) } }
+
+    func openNotebook(_ fileURL: URL) {
+        let url = fileURL.standardizedFileURL
+        guard url.isFileURL, url.pathExtension.lowercased() == "ipynb" else {
+            info = "Only .ipynb notebooks can be opened."
+            return
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+              !isDirectory.boolValue else {
+            info = "Notebook does not exist: \(url.path)"
+            return
+        }
+        let opener = URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent(".config/colabstudio/open-notebook.py")
+        guard FileManager.default.fileExists(atPath: opener.path) else {
+            info = "Notebook opener unavailable. Reinstall ColabStudio."
+            return
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = [opener.path, url.path]
+        let output = Pipe()
+        let errors = Pipe()
+        process.standardOutput = output
+        process.standardError = errors
+        do {
+            try process.run()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let outputData = output.fileHandleForReading.readDataToEndOfFile()
+                let errorData = errors.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                Task { @MainActor in
+                    if process.terminationStatus != 0 {
+                        self.info = String(decoding: errorData, as: UTF8.self)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                    } else {
+                        let address = String(decoding: outputData, as: UTF8.self)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if let destination = URL(string: address) {
+                            NSWorkspace.shared.open(destination)
+                            self.info = "Opened \(url.lastPathComponent)"
+                        } else {
+                            self.info = "Notebook opener returned an invalid URL."
+                        }
+                    }
+                }
+            }
+        } catch { info = "Could not open notebook: \(error.localizedDescription)" }
+    }
 }
 private func menuBarIcon() -> NSImage? {
     guard let path = Bundle.main.path(forResource: "Colab", ofType: "png"),
@@ -366,6 +416,7 @@ private struct MenuContents: View {
             LogsWindow(runtime: runtime)
         }
         .defaultSize(width: 900, height: 600)
+        .onOpenURL { url in runtime.openNotebook(url) }
         Window("ColabStudio — Drive Mappings", id: "drive-mappings") {
             DriveMappingsView()
         }
