@@ -15,7 +15,7 @@ import uuid
 
 HOME = pathlib.Path.home()
 ROOT = HOME / "Notebooks"
-LINKS = ROOT / ".colabstudio-opened"
+LINKS = ROOT / "ColabStudio-Opened"
 TOKEN_FILE = HOME / ".config/colabstudio/jupyter-token"
 SERVICE = "com.colabstudio.local"
 BASE = "http://127.0.0.1:8888"
@@ -56,7 +56,7 @@ def open_notebook(source):
         else:
             link = LINKS / (source.parent.name + "-" + uuid.uuid4().hex[:12])
             link.symlink_to(source.parent, target_is_directory=True)
-        relative = pathlib.Path(".colabstudio-opened") / link.name / source.name
+        relative = pathlib.Path("ColabStudio-Opened") / link.name / source.name
 
     command = f"gui/{subprocess.check_output(['/usr/bin/id', '-u'], text=True).strip()}/{SERVICE}"
     # Starting an already running job is unnecessary, so only kickstart if the
@@ -70,6 +70,10 @@ def open_notebook(source):
         subprocess.run(["/bin/launchctl", "kickstart", command], check=True, capture_output=True, text=True)
     wait_for_server(token)
     notebook_path = urllib.parse.quote(relative.as_posix(), safe="/")
+    check_url = BASE + "/api/contents/" + notebook_path + "?" + urllib.parse.urlencode({"token": token, "content": "0"})
+    with urllib.request.urlopen(check_url, timeout=5) as response:
+        if response.status != 200:
+            raise RuntimeError("Jupyter cannot access the selected notebook.")
     return BASE + "/lab/tree/" + notebook_path + "?" + urllib.parse.urlencode({"token": token})
 
 
