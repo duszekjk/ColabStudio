@@ -579,8 +579,19 @@ private struct RuntimeModeHelp: View {
     }
 }
 
+@MainActor final class NotebookAppDelegate: NSObject, NSApplicationDelegate {
+    let runtime = Runtime()
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            runtime.openNotebook(url)
+        }
+    }
+}
+
 @main struct ColabStudioApp: App {
-    @StateObject private var runtime = Runtime()
+    @NSApplicationDelegateAdaptor(NotebookAppDelegate.self) private var appDelegate
+    private var runtime: Runtime { appDelegate.runtime }
     var body: some Scene {
         MenuBarExtra {
             MenuContents(runtime: runtime)
@@ -595,7 +606,6 @@ private struct RuntimeModeHelp: View {
             LogsWindow(runtime: runtime)
         }
         .defaultSize(width: 900, height: 600)
-        .onOpenURL { url in runtime.openNotebook(url) }
         Window("ColabStudio — Drive Mappings", id: "drive-mappings") {
             DriveMappingsView()
         }
