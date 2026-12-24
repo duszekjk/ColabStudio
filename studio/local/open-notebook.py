@@ -5,8 +5,8 @@ The JupyterLab server is rooted in ~/Notebooks. A link inside a dedicated
 subfolder makes an external notebook visible without copying or moving it.
 """
 import pathlib
-import socket
 import subprocess
+import urllib.error
 import sys
 import time
 import urllib.parse
@@ -58,9 +58,8 @@ def open_notebook(source):
             link.symlink_to(source.parent, target_is_directory=True)
         relative = pathlib.Path(".colabstudio-opened") / link.name / source.name
 
-    command = ["/bin/launchctl", "kickstart", "-k",
-               f"gui/{subprocess.check_output(['/usr/bin/id', '-u'], text=True).strip()}/{SERVICE}"]
-    # -k restarts an already running job, so only kickstart if the
+    command = f"gui/{subprocess.check_output(['/usr/bin/id', '-u'], text=True).strip()}/{SERVICE}"
+    # Starting an already running job is unnecessary, so only kickstart if the
     # status endpoint does not respond.
     try:
         with urllib.request.urlopen(BASE + "/api/status?" + urllib.parse.urlencode({"token": token}), timeout=1) as resp:
@@ -68,7 +67,7 @@ def open_notebook(source):
     except (OSError, urllib.error.URLError):
         online = False
     if not online:
-        subprocess.run(["/bin/launchctl", "kickstart", command[-1]], check=True, capture_output=True, text=True)
+        subprocess.run(["/bin/launchctl", "kickstart", command], check=True, capture_output=True, text=True)
     wait_for_server(token)
     notebook_path = urllib.parse.quote(relative.as_posix(), safe="/")
     return BASE + "/lab/tree/" + notebook_path + "?" + urllib.parse.urlencode({"token": token})
