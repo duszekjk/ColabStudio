@@ -57,3 +57,24 @@ if macOS requires it. This shim implements `drive.mount` and
 `drive.flush_and_unmount`, not the complete hosted Colab API.
 Unmapped paths remain ordinary missing paths. Mapping updates never replace
 existing files or directories; remove old symlinks before remapping a path.
+
+
+## Open .ipynb files from Finder
+
+The local macOS app registers as a Jupyter Notebook document handler. After
+updating the checkout and rerunning `bash studio/local/install.sh`, right-click
+any `.ipynb` in Finder and select **Open With → ColabStudio**. To make
+double-clicks use ColabStudio, select the file, use **Get Info → Open with →
+ColabStudio → Change All**.
+
+Files inside `~/Notebooks` open directly. For external folders the opener
+creates a uniquely named symlink inside `~/Notebooks/.colabstudio-opened` to
+the containing directory, so no notebook content is copied or moved. Edits
+therefore affect the original notebook. The Jupyter server must have permission
+to access that directory; additional macOS privacy permission may be needed.
+Symlink access is subject to Jupyter's file contents manager restrictions.
+The native app starts its existing launchd-managed runtime if it is stopped,
+then opens JupyterLab in the default browser. It never automatically runs cells.
+
+The Finder document association is optional and does not change the default
+handler until you explicitly select **Change All**.
