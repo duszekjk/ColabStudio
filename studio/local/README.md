@@ -11,6 +11,49 @@ FileVault unlock. The remote gateway is not yet configured.
 4. Start, Stop and Restart operate on the same launchd Jupyter job.
 5. The token is stored locally in `~/.config/colabstudio/jupyter-token`,
    accessible only to your macOS user. Do not share the token URL.
+6. Automatic runtime mode uses **performance** from midnight through 7 a.m.
+   After 7 a.m. it uses **background** while the display is awake and switches
+   to **balanced** when macOS reports that the display has gone to sleep. Waking
+   the display returns to background mode. The menu bar's **Runtime mode** menu can select
+   performance, balanced, or background for 24 hours, then returns to automatic.
+   Jupyter sets `COLABSTUDIO_MODE` when it starts, but that environment value
+   is only a snapshot: an already-running kernel does not receive later changes.
+   For live updates, reread `~/.config/colabstudio/runtime-mode` whenever your
+   notebook needs the current mode. The menu bar app
+   applies macOS's background scheduling policy to Jupyter and its child
+   processes in background mode, and restores normal scheduling in performance
+   or balanced mode. It reapplies policy every five seconds so new kernels are
+   included; switching modes does not restart Jupyter. Background policy asks
+   macOS to favor interactive work, while notebook tasks continue to run.
+   Balanced currently restores normal macOS process scheduling, like performance;
+   notebooks can choose a middle worker count for balanced mode in the example.
+   These settings are scheduling preferences, not strict CPU or memory quotas. Notebooks
+   can use the mode to tune their own worker counts, for example:
+
+   ```python
+   from pathlib import Path
+   import os
+
+   MODE_FILE = Path.home() / ".config/colabstudio/runtime-mode"
+   def colabstudio_mode():
+       try:
+           return MODE_FILE.read_text().strip()
+       except OSError:
+           return os.environ.get("COLABSTUDIO_MODE", "background")
+
+   mode = colabstudio_mode()  # Call again when you need the latest mode.
+   if mode == "performance":
+       workers = os.cpu_count() or 1
+   elif mode == "background":
+       workers = max(1, (os.cpu_count() or 2) // 4)
+   else:  # balanced
+       workers = max(1, (os.cpu_count() or 2) // 2)
+   ```
+
+   The same explanation and a copyable live-read example are available from **Runtime
+   mode help…** in the menu bar.
+   Automatic presence detection and an iPhone Shortcut endpoint are not yet
+   configured; leaving home currently requires the manual performance override.
 
 This is not the separate dedicated-account `studio/install.sh` service.
 Do not install both services on port 8888. The runtime binds to loopback only;

@@ -1,15 +1,35 @@
 import AppKit
+import CoreGraphics
 import SwiftUI
 
 @MainActor final class Runtime: ObservableObject {
     @Published var running = false
     @Published var info = ""
+    @Published var runtimeMode = "background"
+    @Published var modeOverride: String? = nil
+    @Published var overrideUntil: Date? = nil
+    @Published var screenAsleep = false
     let label = "com.colabstudio.local"
     var plist: String { NSHomeDirectory() + "/Library/LaunchAgents/" + label + ".plist" }
+    private var modeFile: String { NSHomeDirectory() + "/.config/colabstudio/runtime-mode" }
+    private var overrideFile: String { NSHomeDirectory() + "/.config/colabstudio/runtime-mode-override.json" }
+    private var modeTimer: Timer?
     init() {
+        screenAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
         refresh()
+        updateMode()
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        workspaceCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.screenAsleep = true; self?.updateMode() }
+        }
+        workspaceCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.screenAsleep = false; self?.updateMode() }
+        }
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            Task { @MainActor in
+                self?.refresh()
+                self?.applyProcessPolicy()
+            }
         }
     }
     func launchctl(_ args: [String]) -> (Int32, String) {
@@ -30,6 +50,43 @@ import SwiftUI
         let result = launchctl(["print", "gui/\(getuid())/\(label)"])
         running = result.0 == 0 && result.1.range(of: #"(?m)^\s*pid = [0-9]+"#, options: .regularExpression) != nil
     }
+    private func processOutput(_ executable: String, _ arguments: [String]) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+        do {
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
+        } catch { return nil }
+    }
+    func applyProcessPolicy() {
+        let state = launchctl(["print", "gui/\(getuid())/\(label)"]).1
+        guard let match = state.range(of: #"(?m)^\s*pid = ([0-9]+)"#, options: .regularExpression),
+              let rootPID = Int(state[match].split(whereSeparator: { !$0.isNumber }).last ?? "") else { return }
+        guard let listing = processOutput("/bin/ps", ["-axo", "pid=,ppid="]) else { return }
+        var children: [Int: [Int]] = [:]
+        for line in listing.split(separator: "\n") {
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            if fields.count == 2, let pid = Int(fields[0]), let parent = Int(fields[1]) {
+                children[parent, default: []].append(pid)
+            }
+        }
+        var pids = [rootPID]
+        var index = 0
+        while index < pids.count {
+            pids.append(contentsOf: children[pids[index], default: []])
+            index += 1
+        }
+        let flag = runtimeMode == "background" ? "-b" : "-B"
+        for pid in pids {
+            _ = processOutput("/usr/bin/taskpolicy", [flag, "-p", String(pid)])
+        }
+    }
     func start() {
         let r = launchctl(["bootstrap", "gui/\(getuid())", plist])
         if r.0 != 0 { info = r.1 }
@@ -40,7 +97,86 @@ import SwiftUI
         if r.0 != 0 { info = r.1 }
         refresh()
     }
-    func restart() { stop(); start() }
+    func restart() {
+        _ = launchctl(["bootout", "gui/\(getuid())/\(label)"])
+        running = false
+        info = "Waiting for Jupyter to stop (up to 30 seconds)…"
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let deadline = Date().addingTimeInterval(30)
+            while Date() < deadline {
+                let result = launchctl(["print", "gui/\(getuid())/\(label)"])
+                let hasPID = result.1.range(of: #"(?m)^\s*pid = [0-9]+"#, options: .regularExpression) != nil
+                if !hasPID { break }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            let state = launchctl(["print", "gui/\(getuid())/\(label)"])
+            if state.1.range(of: #"(?m)^\s*pid = [0-9]+"#, options: .regularExpression) != nil {
+                info = "Jupyter did not stop within 30 seconds; restart cancelled."
+                refresh()
+                return
+            }
+            info = "Jupyter stopped; starting it again."
+            start()
+            refresh()
+        }
+    }
+    private func automaticMode() -> String {
+        let hour = Calendar.current.component(.hour, from: Date())
+        if hour < 7 { return "performance" }
+        return screenAsleep ? "balanced" : "background"
+    }
+    func updateMode() {
+        if let data = FileManager.default.contents(atPath: overrideFile),
+           let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let mode = value["mode"] as? String, let until = value["until"] as? TimeInterval,
+           until > Date().timeIntervalSince1970, ["performance", "background", "balanced"].contains(mode) {
+            modeOverride = mode
+            overrideUntil = Date(timeIntervalSince1970: until)
+        } else {
+            modeOverride = nil
+            overrideUntil = nil
+            try? FileManager.default.removeItem(atPath: overrideFile)
+        }
+        let effective = modeOverride ?? automaticMode()
+        let changed = effective != runtimeMode
+        runtimeMode = effective
+        do {
+            try FileManager.default.createDirectory(atPath: (modeFile as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try (effective + "\n").write(toFile: modeFile, atomically: true, encoding: .utf8)
+        } catch { info = "Could not save runtime mode: \(error.localizedDescription)" }
+        if changed { applyProcessPolicy() }
+        scheduleModeUpdate()
+    }
+    private func scheduleModeUpdate() {
+        modeTimer?.invalidate()
+        let now = Date()
+        let next: Date
+        if let overrideUntil, overrideUntil > now {
+            next = overrideUntil
+        } else {
+            let hour = Calendar.current.component(.hour, from: now)
+            var components = Calendar.current.dateComponents([.year, .month, .day], from: now)
+            components.hour = hour < 7 ? 7 : 24
+            components.minute = 0
+            components.second = 0
+            next = Calendar.current.date(from: components) ?? now.addingTimeInterval(3600)
+        }
+        modeTimer = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.updateMode() }
+        }
+        if let modeTimer { RunLoop.main.add(modeTimer, forMode: .common) }
+    }
+    func setMode(_ mode: String?) {
+        if let mode {
+            let payload: [String: Any] = ["mode": mode, "until": Date().addingTimeInterval(24 * 60 * 60).timeIntervalSince1970]
+            do {
+                let data = try JSONSerialization.data(withJSONObject: payload)
+                try data.write(to: URL(fileURLWithPath: overrideFile), options: .atomic)
+            } catch { info = "Could not set mode override: \(error.localizedDescription)"; return }
+        } else { try? FileManager.default.removeItem(atPath: overrideFile) }
+        updateMode()
+    }
     func runtimeURL(_ path: String) -> URL? {
         let file = NSHomeDirectory() + "/.config/colabstudio/jupyter-token"
         guard let token = try? String(contentsOfFile: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else {
@@ -376,9 +512,22 @@ private struct LogsWindow: View {
 private struct MenuContents: View {
     @ObservedObject var runtime: Runtime
     @Environment(\.openWindow) private var openWindow
+    @State private var showRuntimeHelp = false
 
     var body: some View {
         Text(runtime.running ? "Jupyter running" : "Jupyter stopped")
+        Text("Mode: \(runtime.runtimeMode.capitalized)" + (runtime.modeOverride == nil ? " (automatic\(runtime.screenAsleep ? ", screen asleep" : ", screen awake"))" : " (manual until \(runtime.overrideUntil?.formatted(date: .omitted, time: .shortened) ?? "expiry"))"))
+        Menu("Runtime mode") {
+            Button("Automatic") { runtime.setMode(nil) }
+            Divider()
+            Button("Performance for 24 hours") { runtime.setMode("performance") }
+            Button("Balanced for 24 hours") { runtime.setMode("balanced") }
+            Button("Background for 24 hours") { runtime.setMode("background") }
+        }
+        Button("Runtime mode help…") { showRuntimeHelp = true }
+            .popover(isPresented: $showRuntimeHelp, arrowEdge: .trailing) {
+                RuntimeModeHelp()
+            }
         Divider()
         Button("Start") { runtime.start() }.disabled(runtime.running)
         Button("Stop") { runtime.stop() }.disabled(!runtime.running)
@@ -397,6 +546,36 @@ private struct MenuContents: View {
         if !runtime.info.isEmpty { Divider(); Text(runtime.info) }
         Divider()
         Button("Quit Menu Bar App") { NSApplication.shared.terminate(nil) }
+    }
+}
+
+private struct RuntimeModeHelp: View {
+    private let example = "from pathlib import Path\nimport os\n\nMODE_FILE = Path.home() / \".config/colabstudio/runtime-mode\"\ndef colabstudio_mode():\n    # Read each time so an already-running kernel sees menu changes.\n    try:\n        return MODE_FILE.read_text().strip()\n    except OSError:\n        return os.environ.get(\"COLABSTUDIO_MODE\", \"background\")\n\nmode = colabstudio_mode()\nprint(f\"ColabStudio mode: {mode}\")\n\nif mode == \"performance\":\n    workers = os.cpu_count() or 1\nelif mode == \"background\":\n    workers = max(1, (os.cpu_count() or 2) // 4)\nelse:  # balanced\n    workers = max(1, (os.cpu_count() or 2) // 2)\nprint(f\"Use {workers} workers for this operation\")"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Runtime modes").font(.headline)
+            Text("Automatic uses performance from midnight to 7 a.m. While the screen is awake after 7 a.m., it uses background; when the screen sleeps, it switches to balanced. Waking the screen returns to background. A manual performance, balanced, or background choice lasts 24 hours, then automatic mode resumes.")
+            Text("Mode changes do not restart Jupyter or terminate notebook processes. ColabStudio applies macOS background scheduling to Jupyter and its child processes in background mode, and normal scheduling in performance or balanced mode. New child processes are picked up automatically.")
+            Text("COLABSTUDIO_MODE in the process environment is only a startup snapshot. An already-running kernel will not see later changes there. Read the runtime-mode file when needed (as in the example) to get live changes. Background scheduling helps macOS favor interactive work, but does not impose a strict CPU or memory limit.")
+            Text("Copyable notebook example").font(.subheadline.bold())
+            ScrollView {
+                Text(example).font(.system(size: 12, design: .monospaced))
+                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(10)
+            }
+            .frame(height: 190)
+            .background(Color(nsColor: .textBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            HStack {
+                Spacer()
+                Button("Copy example") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(example, forType: .string)
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 440)
     }
 }
 

@@ -116,6 +116,9 @@ cat > "$HOME/Library/LaunchAgents/com.colabstudio.local.plist" <<PLIST
 <key>WorkingDirectory</key><string>$HOME/Notebooks</string>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><false/>
+<key>EnvironmentVariables</key><dict>
+<key>COLABSTUDIO_MODE_FILE</key><string>$HOME/.config/colabstudio/runtime-mode</string>
+</dict>
 <key>StandardOutPath</key><string>$HOME/Library/Logs/ColabStudio/jupyter.log</string>
 <key>StandardErrorPath</key><string>$HOME/Library/Logs/ColabStudio/jupyter-error.log</string>
 </dict></plist>
