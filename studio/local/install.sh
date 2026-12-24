@@ -58,6 +58,7 @@ install -m 644 "$ROOT/studio/local/compat/google/colab/drive.py" "$SITE_PACKAGES
 rm -f "$SITE_PACKAGES/colabstudio-compat.pth"
 "$VENV/bin/python" -c 'from google.colab import drive; print("ColabStudio compatibility module:", drive.__file__)'
 install -m 600 "$ROOT/studio/local/jupyter_server_config.py" "$HOME/.config/colabstudio/jupyter_server_config.py"
+install -m 700 "$ROOT/studio/local/open-notebook.py" "$HOME/.config/colabstudio/open-notebook.py"
 APP="$HOME/Applications/ColabStudio.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Use the Google Colab brand icon. Cache it so subsequent installs work offline.
@@ -91,6 +92,12 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>ColabStudio</string>
 <key>CFBundleIdentifier</key><string>com.colabstudio.menubar</string>
 <key>CFBundleName</key><string>ColabStudio</string>
+<key>CFBundleDocumentTypes</key><array><dict>
+<key>CFBundleTypeName</key><string>Jupyter Notebook</string>
+<key>CFBundleTypeExtensions</key><array><string>ipynb</string></array>
+<key>CFBundleTypeRole</key><string>Editor</string>
+<key>LSHandlerRank</key><string>Alternate</string>
+</dict></array>
 <key>CFBundleIconFile</key><string>Colab</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
@@ -128,4 +135,8 @@ launchctl bootout "gui/$(id -u)/com.colabstudio.local" 2>/dev/null || true
 launchctl bootout "gui/$(id -u)/com.colabstudio.menubar" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.colabstudio.local.plist"
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.colabstudio.menubar.plist"
+/usr/bin/touch "$APP"
+if [[ -x /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister ]]; then
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
+fi
 echo "Installed local Jupyter and menu bar app. Both start at user login."
