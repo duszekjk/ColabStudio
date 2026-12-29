@@ -1,14 +1,13 @@
 import AppKit
 import CoreGraphics
-import SwiftUI
 
-@MainActor final class Runtime: ObservableObject {
-    @Published var running = false
-    @Published var info = ""
-    @Published var runtimeMode = "background"
-    @Published var modeOverride: String? = nil
-    @Published var overrideUntil: Date? = nil
-    @Published var screenAsleep = false
+@MainActor final class Runtime {
+    var running = false
+    var info = ""
+    var runtimeMode = "background"
+    var modeOverride: String? = nil
+    var overrideUntil: Date? = nil
+    var screenAsleep = false
     let label = "com.colabstudio.local"
     var plist: String { NSHomeDirectory() + "/Library/LaunchAgents/" + label + ".plist" }
     private var modeFile: String { NSHomeDirectory() + "/.config/colabstudio/runtime-mode" }
@@ -118,6 +117,7 @@ import SwiftUI
     func restart() {
         _ = launchctl(["bootout", "gui/\(getuid())/\(label)"])
         running = false
+        scheduleMonitoring()
         info = "Waiting for Jupyter to stop (up to 30 seconds)…"
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -265,45 +265,16 @@ import SwiftUI
         } catch { info = "Could not open notebook: \(error.localizedDescription)" }
     }
 }
-private let cachedMenuBarIcon: NSImage? = {
-    guard let path = Bundle.main.path(forResource: "Colab", ofType: "png"),
-          let source = NSImage(contentsOfFile: path) else { return nil }
-
-    // MenuBarExtra uses the NSImage's intrinsic size. Render a real 18pt
-    // image instead of passing the original (potentially 1024px) asset.
-    let size = NSSize(width: 18, height: 18)
-    let icon = NSImage(size: size, flipped: false) { rect in
-        source.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
-        return true
-    }
-    icon.isTemplate = true
-    return icon
-}()
-
-private struct RuntimeControls: View {
-    @ObservedObject var runtime: Runtime
-
-    var body: some View {
-        HStack {
-            Button("Start") { runtime.start() }.disabled(runtime.running)
-            Button("Stop") { runtime.stop() }.disabled(!runtime.running)
-            Button("Restart") { runtime.restart() }.disabled(!runtime.running)
-            Button("Copy Colab URL") { runtime.copy() }
-            Button("Open JupyterLab") { runtime.open() }
-        }
-    }
-}
-
 private struct DriveMapping: Codable, Identifiable {
     var googlePath: String
     var localPath: String
     var id: String { googlePath }
 }
 
-@MainActor private final class DriveMappings: ObservableObject {
-    @Published var entries: [DriveMapping] = []
-    @Published var unmatched: [String] = []
-    @Published var message = ""
+@MainActor private final class DriveMappings {
+    var entries: [DriveMapping] = []
+    var unmatched: [String] = []
+    var message = ""
     private let config = NSHomeDirectory() + "/.config/colabstudio/drive-mappings.json"
 
     init() { reload() }
@@ -410,229 +381,309 @@ private struct DriveMapping: Codable, Identifiable {
 
 }
 
-private struct DriveMappingsView: View {
-    @StateObject private var mappings = DriveMappings()
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Google Drive path mappings").font(.headline)
-                Spacer()
-                Button("Add Folder…") { mappings.add() }
-            }
-            Text("Notebook paths are relative to /content/gdrive/MyDrive. Local folders are never moved or copied.")
-                .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Text("Discovered unmapped paths").font(.subheadline.bold())
-                Spacer()
-                Button("Refresh") { mappings.reload() }
-            }
-            List {
-                ForEach(mappings.unmatched, id: \.self) { path in
-                    HStack {
-                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
-                        Text(path).font(.system(.body, design: .monospaced))
-                        Spacer()
-                        Button("Match Folder…") { mappings.add(path: path) }
-                    }
-                }
-            }
-            .frame(minHeight: 100)
-            Text("Configured mappings").font(.subheadline.bold())
-            List {
-                ForEach(mappings.entries) { entry in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(entry.googlePath).font(.system(.body, design: .monospaced))
-                            Text(entry.localPath).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Remove") { mappings.remove(entry) }
-                    }
-                }
-            }
-            if !mappings.message.isEmpty { Text(mappings.message).font(.caption).textSelection(.enabled) }
+
+@MainActor private func button(_ title: String, _ target: AnyObject, _ action: Selector) -> NSButton {
+    let b = NSButton(title: title, target: target, action: action)
+    b.bezelStyle = .rounded
+    return b
+}
+
+@MainActor private func horizontal(_ views: [NSView]) -> NSStackView {
+    let stack = NSStackView(views: views)
+    stack.orientation = .horizontal
+    stack.spacing = 8
+    return stack
+}
+
+@MainActor private func vertical(_ views: [NSView]) -> NSStackView {
+    let stack = NSStackView(views: views)
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    stack.spacing = 10
+    return stack
+}
+
+@MainActor private func textArea() -> (NSScrollView, NSTextView) {
+    let scroll = NSScrollView()
+    scroll.hasVerticalScroller = true
+    scroll.borderType = .bezelBorder
+    let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+    text.isEditable = false
+    text.isSelectable = true
+    text.isRichText = false
+    text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+    text.isVerticallyResizable = true
+    text.autoresizingMask = [.width]
+    text.textContainer?.widthTracksTextView = true
+    scroll.documentView = text
+    return (scroll, text)
+}
+
+@MainActor private class Panel: NSObject, NSWindowDelegate {
+    let window: NSWindow
+    var onClose: (() -> Void)?
+    init(title: String, width: CGFloat, height: CGFloat) {
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+                          styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                          backing: .buffered, defer: true)
+        super.init()
+        window.title = title
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.minSize = NSSize(width: width * 0.8, height: height * 0.7)
+        window.center()
+    }
+    func install(_ stack: NSStackView, expanding: [NSView] = []) {
+        let root = NSView()
+        window.contentView = root
+        root.addSubview(stack)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16)
+        ])
+        for view in expanding {
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            view.setContentHuggingPriority(.defaultLow, for: .vertical)
         }
-        .padding(16)
-        .frame(minWidth: 650, minHeight: 360)
+    }
+    func show() {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+    func windowWillClose(_ notification: Notification) {
+        let callback = onClose
+        onClose = nil
+        callback?()
     }
 }
 
-private struct LogsWindow: View {
-    @ObservedObject var runtime: Runtime
-    @State private var selectedLog = "Jupyter errors"
-    @State private var logText = ""
-    @State private var autoRefresh = true
-
-    @State private var visible = false
-
-    private let files = [
-        "Jupyter errors": "jupyter-error.log",
-        "Jupyter output": "jupyter.log",
-        "Menu bar errors": "menubar-error.log"
-    ]
-
-    private func loadLogs() {
-        let name = files[selectedLog] ?? "jupyter-error.log"
-        let path = NSHomeDirectory() + "/Library/Logs/ColabStudio/" + name
-        guard let handle = FileHandle(forReadingAtPath: path) else {
-            logText = "No log file yet: " + path
-            return
+@MainActor private final class LogsPanel: Panel {
+    let runtime: Runtime
+    private let picker = NSPopUpButton()
+    private let auto = NSButton(checkboxWithTitle: "Auto-refresh", target: nil, action: nil)
+    private let status = NSTextField(labelWithString: "")
+    private let message = NSTextField(wrappingLabelWithString: "")
+    private let area = textArea()
+    private var timer: Timer?
+    private let files = ["jupyter-error.log", "jupyter.log", "menubar-error.log"]
+    private lazy var startButton = button("Start", self, #selector(start))
+    private lazy var stopButton = button("Stop", self, #selector(stop))
+    private lazy var restartButton = button("Restart", self, #selector(restart))
+    init(runtime: Runtime) {
+        self.runtime = runtime
+        super.init(title: "ColabStudio — Logs & Controls", width: 900, height: 600)
+        picker.addItems(withTitles: ["Jupyter errors", "Jupyter output", "Menu bar errors"])
+        picker.target = self
+        picker.action = #selector(load)
+        auto.state = .on
+        install(vertical([status, horizontal([startButton, stopButton, restartButton,
+            button("Copy Colab URL", self, #selector(copyURL)), button("Open JupyterLab", self, #selector(openLab))]),
+            horizontal([picker, auto, button("Refresh", self, #selector(load)), button("Copy logs", self, #selector(copyLogs))]),
+            area.0, message]), expanding: [area.0, message])
+        load()
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.updateStatus()
+                if self.auto.state == .on { self.load() }
+            }
         }
-        defer { try? handle.close() }
-        let length = handle.seekToEndOfFile()
-        handle.seek(toFileOffset: length > 262144 ? length - 262144 : 0)
-        logText = String(decoding: handle.readDataToEndOfFile(), as: UTF8.self)
+        timer?.tolerance = 0.5
     }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("ColabStudio", systemImage: "terminal")
-                    .font(.title2.bold())
-                Spacer()
-                Text(runtime.running ? "Running" : "Stopped")
-                    .foregroundStyle(runtime.running ? .green : .secondary)
-            }
-            RuntimeControls(runtime: runtime)
-            Divider()
-            HStack {
-                Picker("Log", selection: $selectedLog) {
-                    Text("Jupyter errors").tag("Jupyter errors")
-                    Text("Jupyter output").tag("Jupyter output")
-                    Text("Menu bar errors").tag("Menu bar errors")
-                }
-                .frame(maxWidth: 270)
-                Toggle("Auto-refresh", isOn: $autoRefresh)
-                Button("Refresh") { loadLogs() }
-                Button("Copy logs") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(logText, forType: .string)
-                }
-            }
-            ScrollView {
-                Text(logText.isEmpty ? "No output yet." : logText)
-                    .font(.system(size: 12, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-            }
-            .background(Color(nsColor: .textBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            if !runtime.info.isEmpty {
-                Text(runtime.info).font(.caption).textSelection(.enabled)
-            }
+    private func updateStatus() {
+        status.stringValue = runtime.running ? "Jupyter running" : "Jupyter stopped"
+        startButton.isEnabled = !runtime.running
+        stopButton.isEnabled = runtime.running
+        restartButton.isEnabled = runtime.running
+        message.stringValue = runtime.info
+    }
+    @objc private func load() {
+        updateStatus()
+        let index = max(0, picker.indexOfSelectedItem)
+        let path = NSHomeDirectory() + "/Library/Logs/ColabStudio/" + files[index]
+        var result = "No log file yet: " + path
+        if let handle = FileHandle(forReadingAtPath: path) {
+            defer { try? handle.close() }
+            do {
+                let length = try handle.seekToEnd()
+                try handle.seek(toOffset: length > 262144 ? length - 262144 : 0)
+                let data = try handle.read(upToCount: 262144) ?? Data()
+                result = data.isEmpty ? "No output yet." : String(decoding: data, as: UTF8.self)
+            } catch { result = error.localizedDescription }
         }
-        .padding(16)
-        .frame(minWidth: 720, minHeight: 440)
-        .onAppear { visible = true; loadLogs() }
-        .onDisappear { visible = false; logText = "" }
-        .onChange(of: selectedLog) { _ in loadLogs() }
-        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
-            if visible && autoRefresh { loadLogs() }
-        }
+        if area.1.string != result { area.1.string = result }
+    }
+    @objc private func start() { runtime.start(); updateStatus() }
+    @objc private func stop() { runtime.stop(); updateStatus() }
+    @objc private func restart() { runtime.restart(); updateStatus() }
+    @objc private func copyURL() { runtime.copy(); updateStatus() }
+    @objc private func openLab() { runtime.open(); updateStatus() }
+    @objc private func copyLogs() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(area.1.string, forType: .string)
+    }
+    override func windowWillClose(_ notification: Notification) {
+        timer?.invalidate()
+        timer = nil
+        area.1.string = ""
+        super.windowWillClose(notification)
     }
 }
 
-private struct MenuContents: View {
-    @ObservedObject var runtime: Runtime
-    @Environment(\.openWindow) private var openWindow
-    @State private var showRuntimeHelp = false
-
-    var body: some View {
-        Text(runtime.running ? "Jupyter running" : "Jupyter stopped")
-        Text("Mode: \(runtime.runtimeMode.capitalized)" + (runtime.modeOverride == nil ? " (automatic\(runtime.screenAsleep ? ", screen asleep" : ", screen awake"))" : " (manual until \(runtime.overrideUntil?.formatted(date: .omitted, time: .shortened) ?? "expiry"))"))
-        Menu("Runtime mode") {
-            Button("Automatic") { runtime.setMode(nil) }
-            Divider()
-            Button("Performance for 24 hours") { runtime.setMode("performance") }
-            Button("Balanced for 24 hours") { runtime.setMode("balanced") }
-            Button("Background for 24 hours") { runtime.setMode("background") }
-        }
-        Button("Runtime mode help…") { showRuntimeHelp = true }
-            .popover(isPresented: $showRuntimeHelp, arrowEdge: .trailing) {
-                RuntimeModeHelp()
-            }
-        Divider()
-        Button("Start") { runtime.start() }.disabled(runtime.running)
-        Button("Stop") { runtime.stop() }.disabled(!runtime.running)
-        Button("Restart") { runtime.restart() }.disabled(!runtime.running)
-        Divider()
-        Button("Show Logs & Controls…") {
-            NSApp.activate(ignoringOtherApps: true)
-            openWindow(id: "logs")
-        }
-        Button("Copy local Colab URL") { runtime.copy() }
-        Button("Open JupyterLab") { runtime.open() }
-        Button("Configure Drive Mappings…") {
-            NSApp.activate(ignoringOtherApps: true)
-            openWindow(id: "drive-mappings")
-        }
-        if !runtime.info.isEmpty { Divider(); Text(runtime.info) }
-        Divider()
-        Button("Quit Menu Bar App") { NSApplication.shared.terminate(nil) }
+@MainActor private final class MappingsPanel: Panel {
+    private let mappings = DriveMappings()
+    private let discovered = NSPopUpButton()
+    private let configured = NSPopUpButton()
+    private let area = textArea()
+    private let message = NSTextField(wrappingLabelWithString: "")
+    init() {
+        super.init(title: "ColabStudio — Drive Mappings", width: 760, height: 520)
+        install(vertical([
+            NSTextField(wrappingLabelWithString: "Notebook paths are relative to /content/gdrive/MyDrive. Local folders are never moved or copied."),
+            horizontal([button("Add Folder…", self, #selector(add)), button("Refresh", self, #selector(refresh))]),
+            NSTextField(labelWithString: "Discovered unmapped paths"),
+            horizontal([discovered, button("Match Folder…", self, #selector(match))]),
+            NSTextField(labelWithString: "Configured mappings"),
+            horizontal([configured, button("Remove", self, #selector(remove))]),
+            area.0, message]), expanding: [area.0, message])
+        refresh()
+    }
+    private func render() {
+        discovered.removeAllItems()
+        discovered.addItems(withTitles: mappings.unmatched)
+        configured.removeAllItems()
+        configured.addItems(withTitles: mappings.entries.map { $0.googlePath })
+        area.1.string = mappings.entries.map { $0.googlePath + "\n  → " + $0.localPath }.joined(separator: "\n\n")
+        message.stringValue = mappings.message
+    }
+    @objc private func refresh() { mappings.reload(); render() }
+    @objc private func add() { mappings.add(); render() }
+    @objc private func match() {
+        guard let path = discovered.titleOfSelectedItem else { return }
+        mappings.add(path: path); render()
+    }
+    @objc private func remove() {
+        let i = configured.indexOfSelectedItem
+        guard mappings.entries.indices.contains(i) else { return }
+        mappings.remove(mappings.entries[i]); refresh()
     }
 }
 
-private struct RuntimeModeHelp: View {
-    private let example = "from pathlib import Path\nimport os\n\nMODE_FILE = Path.home() / \".config/colabstudio/runtime-mode\"\ndef colabstudio_mode():\n    # Read each time so an already-running kernel sees menu changes.\n    try:\n        return MODE_FILE.read_text().strip()\n    except OSError:\n        return os.environ.get(\"COLABSTUDIO_MODE\", \"background\")\n\nmode = colabstudio_mode()\nprint(f\"ColabStudio mode: {mode}\")\n\nif mode == \"performance\":\n    workers = os.cpu_count() or 1\nelif mode == \"background\":\n    workers = max(1, (os.cpu_count() or 2) // 4)\nelse:  # balanced\n    workers = max(1, (os.cpu_count() or 2) // 2)\nprint(f\"Use {workers} workers for this operation\")"
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Runtime modes").font(.headline)
-            Text("Automatic uses performance from midnight to 7 a.m. While the screen is awake after 7 a.m., it uses background; when the screen sleeps, it switches to balanced. Waking the screen returns to background. A manual performance, balanced, or background choice lasts 24 hours, then automatic mode resumes.")
-            Text("Mode changes do not restart Jupyter or terminate notebook processes. ColabStudio applies macOS background scheduling to Jupyter and its child processes in background mode, and normal scheduling in performance or balanced mode. New child processes are picked up automatically.")
-            Text("COLABSTUDIO_MODE in the process environment is only a startup snapshot. An already-running kernel will not see later changes there. Read the runtime-mode file when needed (as in the example) to get live changes. Background scheduling helps macOS favor interactive work, but does not impose a strict CPU or memory limit.")
-            Text("Copyable notebook example").font(.subheadline.bold())
-            ScrollView {
-                Text(example).font(.system(size: 12, design: .monospaced))
-                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(10)
-            }
-            .frame(height: 190)
-            .background(Color(nsColor: .textBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            HStack {
-                Spacer()
-                Button("Copy example") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(example, forType: .string)
-                }
-            }
+@MainActor final class NotebookAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private lazy var runtime = Runtime()
+    private var statusItem: NSStatusItem?
+    private var logs: LogsPanel?
+    private var mappings: MappingsPanel?
+    private var help: Panel?
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        _ = runtime
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem = item
+        if let path = Bundle.main.path(forResource: "Colab", ofType: "png"),
+           let source = NSImage(contentsOfFile: path) {
+            let icon = NSImage(size: NSSize(width: 18, height: 18))
+            icon.lockFocus()
+            source.draw(in: NSRect(x: 0, y: 0, width: 18, height: 18))
+            icon.unlockFocus()
+            icon.isTemplate = true
+            item.button?.image = icon
+        } else {
+            item.button?.image = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: "ColabStudio")
         }
-        .padding(16)
-        .frame(width: 440)
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
     }
-}
-
-@MainActor final class NotebookAppDelegate: NSObject, NSApplicationDelegate {
-    let runtime = Runtime()
-
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls {
-            runtime.openNotebook(url)
+        for url in urls { runtime.openNotebook(url) }
+    }
+    private func entry(_ title: String, _ action: Selector? = nil, enabled: Bool = true) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.isEnabled = enabled && action != nil
+        return item
+    }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        runtime.refresh()
+        menu.removeAllItems()
+        menu.autoenablesItems = false
+        menu.addItem(entry(runtime.running ? "Jupyter running" : "Jupyter stopped"))
+        let modeDetail = runtime.modeOverride == nil ? "automatic, screen " + (runtime.screenAsleep ? "asleep" : "awake") : "manual until " + (runtime.overrideUntil?.formatted(date: .omitted, time: .shortened) ?? "expiry")
+        menu.addItem(entry("Mode: " + runtime.runtimeMode.capitalized + " (" + modeDetail + ")"))
+        let mode = entry("Runtime mode")
+        mode.isEnabled = true
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        for (title, value) in [("Automatic", ""), ("Performance for 24 hours", "performance"), ("Balanced for 24 hours", "balanced"), ("Background for 24 hours", "background")] {
+            let item = entry(title, #selector(setMode(_:)))
+            item.representedObject = value
+            item.state = (runtime.modeOverride ?? "") == value ? .on : .off
+            sub.addItem(item)
         }
+        mode.submenu = sub
+        menu.addItem(mode)
+        menu.addItem(entry("Runtime mode help…", #selector(showHelp)))
+        menu.addItem(.separator())
+        menu.addItem(entry("Start", #selector(start), enabled: !runtime.running))
+        menu.addItem(entry("Stop", #selector(stop), enabled: runtime.running))
+        menu.addItem(entry("Restart", #selector(restart), enabled: runtime.running))
+        menu.addItem(.separator())
+        menu.addItem(entry("Show Logs & Controls…", #selector(showLogs)))
+        menu.addItem(entry("Copy local Colab URL", #selector(copyURL)))
+        menu.addItem(entry("Open JupyterLab", #selector(openLab)))
+        menu.addItem(entry("Configure Drive Mappings…", #selector(showMappings)))
+        if !runtime.info.isEmpty { menu.addItem(.separator()); menu.addItem(entry(runtime.info)) }
+        menu.addItem(.separator())
+        menu.addItem(entry("Quit Menu Bar App", #selector(quit)))
+    }
+    @objc private func setMode(_ sender: NSMenuItem) {
+        let value = sender.representedObject as? String ?? ""
+        runtime.setMode(value.isEmpty ? nil : value)
+    }
+    @objc private func start() { runtime.start() }
+    @objc private func stop() { runtime.stop() }
+    @objc private func restart() { runtime.restart() }
+    @objc private func copyURL() { runtime.copy() }
+    @objc private func openLab() { runtime.open() }
+    @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func showLogs() {
+        if logs == nil {
+            let panel = LogsPanel(runtime: runtime)
+            panel.onClose = { [weak self] in self?.logs = nil }
+            logs = panel
+        }
+        logs?.show()
+    }
+    @objc private func showMappings() {
+        if mappings == nil {
+            let panel = MappingsPanel()
+            panel.onClose = { [weak self] in self?.mappings = nil }
+            mappings = panel
+        }
+        mappings?.show()
+    }
+    @objc private func showHelp() {
+        if help == nil {
+            let panel = Panel(title: "Runtime modes", width: 600, height: 500)
+            let area = textArea()
+            area.1.string = "Automatic: performance from midnight to 7 a.m.; background while awake after 7 a.m.; balanced while asleep. Manual overrides last 24 hours. Mode changes do not restart Jupyter. Background mode applies macOS background scheduling, not strict resource limits. Read the runtime-mode file for live changes; the environment variable is a startup snapshot.\n\n" + "from pathlib import Path\nimport os\n\nMODE_FILE = Path.home() / \".config/colabstudio/runtime-mode\"\ndef colabstudio_mode():\n    # Read each time so an already-running kernel sees menu changes.\n    try:\n        return MODE_FILE.read_text().strip()\n    except OSError:\n        return os.environ.get(\"COLABSTUDIO_MODE\", \"background\")\n\nmode = colabstudio_mode()\nprint(f\"ColabStudio mode: {mode}\")\n\nif mode == \"performance\":\n    workers = os.cpu_count() or 1\nelif mode == \"background\":\n    workers = max(1, (os.cpu_count() or 2) // 4)\nelse:  # balanced\n    workers = max(1, (os.cpu_count() or 2) // 2)\nprint(f\"Use {workers} workers for this operation\")"
+            panel.install(vertical([area.0]), expanding: [area.0])
+            panel.onClose = { [weak self] in self?.help = nil }
+            help = panel
+        }
+        help?.show()
     }
 }
 
-@main struct ColabStudioApp: App {
-    @NSApplicationDelegateAdaptor(NotebookAppDelegate.self) private var appDelegate
-    private var runtime: Runtime { appDelegate.runtime }
-    var body: some Scene {
-        MenuBarExtra {
-            MenuContents(runtime: runtime)
-        } label: {
-            if let icon = cachedMenuBarIcon {
-                Image(nsImage: icon)
-            } else {
-                Image(systemName: "desktopcomputer")
-            }
-        }
-        Window("ColabStudio — Logs & Controls", id: "logs") {
-            LogsWindow(runtime: runtime)
-        }
-        .defaultSize(width: 900, height: 600)
-        Window("ColabStudio — Drive Mappings", id: "drive-mappings") {
-            DriveMappingsView()
-        }
-        .defaultSize(width: 760, height: 520)
+@main struct ColabStudioApp {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        let delegate = NotebookAppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) { app.run() }
     }
 }
