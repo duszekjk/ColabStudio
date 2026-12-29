@@ -14,6 +14,9 @@ import SwiftUI
     private var modeFile: String { NSHomeDirectory() + "/.config/colabstudio/runtime-mode" }
     private var overrideFile: String { NSHomeDirectory() + "/.config/colabstudio/runtime-mode-override.json" }
     private var modeTimer: Timer?
+    private var monitorTimer: Timer?
+    private var lastPolicyPID: Int?
+    private var lastPolicyRefresh = Date.distantPast
     init() {
         screenAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
         refresh()
@@ -25,12 +28,7 @@ import SwiftUI
         workspaceCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.screenAsleep = false; self?.updateMode() }
         }
-        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.refresh()
-                self?.applyProcessPolicy()
-            }
-        }
+        scheduleMonitoring()
     }
     func launchctl(_ args: [String]) -> (Int32, String) {
         let p = Process()
@@ -46,9 +44,31 @@ import SwiftUI
             return (p.terminationStatus, String(decoding: data, as: UTF8.self))
         } catch { return (-1, error.localizedDescription) }
     }
-    func refresh() {
+    private func runtimePID() -> Int? {
         let result = launchctl(["print", "gui/\(getuid())/\(label)"])
-        running = result.0 == 0 && result.1.range(of: #"(?m)^\s*pid = [0-9]+"#, options: .regularExpression) != nil
+        guard result.0 == 0,
+              let match = result.1.range(of: #"(?m)^\s*pid = ([0-9]+)"#, options: .regularExpression) else { return nil }
+        return Int(result.1[match].split(whereSeparator: { !$0.isNumber }).last ?? "")
+    }
+    func refresh() {
+        let pid = runtimePID()
+        let isRunning = pid != nil
+        if running != isRunning { running = isRunning; scheduleMonitoring() }
+        if pid != lastPolicyPID {
+            lastPolicyPID = pid
+            lastPolicyRefresh = .distantPast
+        }
+        if let pid, Date().timeIntervalSince(lastPolicyRefresh) >= 30 {
+            applyProcessPolicy(pid: pid)
+            lastPolicyRefresh = Date()
+        }
+    }
+    private func scheduleMonitoring() {
+        monitorTimer?.invalidate()
+        monitorTimer = Timer.scheduledTimer(withTimeInterval: running ? 5 : 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+        monitorTimer?.tolerance = running ? 1 : 15
     }
     private func processOutput(_ executable: String, _ arguments: [String]) -> String? {
         let process = Process()
@@ -64,10 +84,8 @@ import SwiftUI
             return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
         } catch { return nil }
     }
-    func applyProcessPolicy() {
-        let state = launchctl(["print", "gui/\(getuid())/\(label)"]).1
-        guard let match = state.range(of: #"(?m)^\s*pid = ([0-9]+)"#, options: .regularExpression),
-              let rootPID = Int(state[match].split(whereSeparator: { !$0.isNumber }).last ?? "") else { return }
+    func applyProcessPolicy(pid: Int? = nil) {
+        guard let rootPID = pid ?? runtimePID() else { return }
         guard let listing = processOutput("/bin/ps", ["-axo", "pid=,ppid="]) else { return }
         var children: [Int: [Int]] = [:]
         for line in listing.split(separator: "\n") {
@@ -145,7 +163,7 @@ import SwiftUI
             try FileManager.default.createDirectory(atPath: (modeFile as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
             try (effective + "\n").write(toFile: modeFile, atomically: true, encoding: .utf8)
         } catch { info = "Could not save runtime mode: \(error.localizedDescription)" }
-        if changed { applyProcessPolicy() }
+        if changed && running { applyProcessPolicy(); lastPolicyRefresh = Date() }
         scheduleModeUpdate()
     }
     private func scheduleModeUpdate() {
@@ -157,7 +175,8 @@ import SwiftUI
         } else {
             let hour = Calendar.current.component(.hour, from: now)
             var components = Calendar.current.dateComponents([.year, .month, .day], from: now)
-            components.hour = hour < 7 ? 7 : 24
+            components.hour = hour < 7 ? 7 : 0
+            if hour >= 7 { components.day = (components.day ?? 0) + 1 }
             components.minute = 0
             components.second = 0
             next = Calendar.current.date(from: components) ?? now.addingTimeInterval(3600)
@@ -246,7 +265,7 @@ import SwiftUI
         } catch { info = "Could not open notebook: \(error.localizedDescription)" }
     }
 }
-private func menuBarIcon() -> NSImage? {
+private let cachedMenuBarIcon: NSImage? = {
     guard let path = Bundle.main.path(forResource: "Colab", ofType: "png"),
           let source = NSImage(contentsOfFile: path) else { return nil }
 
@@ -259,7 +278,7 @@ private func menuBarIcon() -> NSImage? {
     }
     icon.isTemplate = true
     return icon
-}
+}()
 
 private struct RuntimeControls: View {
     @ObservedObject var runtime: Runtime
@@ -444,6 +463,8 @@ private struct LogsWindow: View {
     @State private var logText = ""
     @State private var autoRefresh = true
 
+    @State private var visible = false
+
     private let files = [
         "Jupyter errors": "jupyter-error.log",
         "Jupyter output": "jupyter.log",
@@ -453,12 +474,14 @@ private struct LogsWindow: View {
     private func loadLogs() {
         let name = files[selectedLog] ?? "jupyter-error.log"
         let path = NSHomeDirectory() + "/Library/Logs/ColabStudio/" + name
-        guard let data = FileManager.default.contents(atPath: path) else {
+        guard let handle = FileHandle(forReadingAtPath: path) else {
             logText = "No log file yet: " + path
             return
         }
-        // Keep only the most recent 256 KiB so large logs do not freeze the UI.
-        logText = String(decoding: data.suffix(262144), as: UTF8.self)
+        defer { try? handle.close() }
+        let length = handle.seekToEndOfFile()
+        handle.seek(toFileOffset: length > 262144 ? length - 262144 : 0)
+        logText = String(decoding: handle.readDataToEndOfFile(), as: UTF8.self)
     }
 
     var body: some View {
@@ -501,10 +524,11 @@ private struct LogsWindow: View {
         }
         .padding(16)
         .frame(minWidth: 720, minHeight: 440)
-        .onAppear { loadLogs() }
+        .onAppear { visible = true; loadLogs() }
+        .onDisappear { visible = false; logText = "" }
         .onChange(of: selectedLog) { _ in loadLogs() }
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
-            if autoRefresh { loadLogs() }
+            if visible && autoRefresh { loadLogs() }
         }
     }
 }
@@ -596,7 +620,7 @@ private struct RuntimeModeHelp: View {
         MenuBarExtra {
             MenuContents(runtime: runtime)
         } label: {
-            if let icon = menuBarIcon() {
+            if let icon = cachedMenuBarIcon {
                 Image(nsImage: icon)
             } else {
                 Image(systemName: "desktopcomputer")
